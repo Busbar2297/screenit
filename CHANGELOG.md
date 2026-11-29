@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.35
+
+- Print Screen opens a region capture even when screenIt is in the tray.
+- A new install copies captures to the clipboard. **Print Screen opens** on the capture bar, and the same menu in **Settings**, chooses Region, Full screen, or Last region.
+
 ## 0.2.34
 
 - The Library grid fills the window width and wraps into rows, so captures are no longer pushed off to the right.

@@ -357,6 +357,10 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 - engine: video.polish accepts a recording with no event log when a sound edit is set (empty EventLog).
 
 
+## 2026-11-30 - Release 0.2.35
+
+- Version bump for Print Screen from the tray, the region default, and copying captures to the clipboard.
+
 ## 2026-11-29 - Print Screen from the tray, region default, clipboard
 
 - Print Screen while parked in the tray never opened the capture screen: eframe skips `ui` for a hidden window, so the overlay was never created. Ask to paint while hidden and raise the capture window if it comes up off-screen.
