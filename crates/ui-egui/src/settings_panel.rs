@@ -212,6 +212,24 @@ impl UiApp {
                 ]),
             );
         });
+        row(ui, &t("settings.print_screen"), |ui| {
+            combo(
+                ui,
+                "print_screen",
+                &mut g.print_screen,
+                &opts(&[
+                    ("region", t("settings.print_screen.region")),
+                    ("fullscreen", t("settings.print_screen.fullscreen")),
+                    ("last", t("settings.print_screen.last")),
+                ]),
+            );
+        });
+        ui.label(
+            egui::RichText::new(t("settings.print_screen.hint"))
+                .size(11.5)
+                .color(MUTED),
+        );
+        ui.add_space(4.0);
         row(ui, &t("settings.copy_clipboard"), |ui| {
             ui.checkbox(&mut g.copy_to_clipboard, "");
         });

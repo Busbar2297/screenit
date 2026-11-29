@@ -719,13 +719,13 @@ pub fn default_presets() -> Vec<Preset> {
     );
     all_in_one.mode = Mode::AllInOne;
     all_in_one.hotkey = Some("PrintScreen".into());
+    all_in_one.copy_to_clipboard = true;
     let mut fullscreen = Preset::new("Fullscreen", Selection::Fullscreen { monitor: None });
     fullscreen.hotkey = Some("Ctrl+Shift+F".into());
-    vec![
-        all_in_one,
-        fullscreen,
-        Preset::new("Last region", Selection::LastRegion),
-    ]
+    fullscreen.copy_to_clipboard = true;
+    let mut last = Preset::new("Last region", Selection::LastRegion);
+    last.copy_to_clipboard = true;
+    vec![all_in_one, fullscreen, last]
 }
 
 /// A frozen snapshot of the whole virtual screen, served as a `ScreenSource`. The region overlay

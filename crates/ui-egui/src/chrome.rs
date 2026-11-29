@@ -305,6 +305,8 @@ impl UiApp {
             }
         });
         ui.add_space(8.0);
+        self.print_screen_row(ui);
+        ui.add_space(4.0);
         crate::h_row(ui, |ui| {
             ui.label(egui::RichText::new(t("bar.video")).size(11.5).color(MUTED));
             ui.add_space(2.0);
@@ -312,6 +314,43 @@ impl UiApp {
         });
         ui.add_space(4.0);
         self.status_line(ui);
+    }
+
+    /// What Print Screen does. Saved immediately, so the next keypress uses it.
+    fn print_screen_row(&mut self, ui: &mut egui::Ui) {
+        crate::h_row(ui, |ui| {
+            ui.label(
+                egui::RichText::new(t("settings.print_screen"))
+                    .size(12.0)
+                    .color(TEXT),
+            );
+            let current = self.session.settings.general.print_screen.clone();
+            let options = [
+                ("region", t("settings.print_screen.region")),
+                ("fullscreen", t("settings.print_screen.fullscreen")),
+                ("last", t("settings.print_screen.last")),
+            ];
+            let shown = options
+                .iter()
+                .find(|(v, _)| *v == current)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_else(|| t("settings.print_screen.region"));
+            let mut picked = current.clone();
+            egui::ComboBox::from_id_salt("print_screen_bar")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (v, label) in options {
+                        ui.selectable_value(&mut picked, v.to_string(), label);
+                    }
+                });
+            if picked != current
+                && let Err(e) = self
+                    .session
+                    .set_setting("general.print_screen", json!(picked))
+            {
+                self.status = format!("settings: {e}");
+            }
+        });
     }
 
     fn status_line(&self, ui: &mut egui::Ui) {

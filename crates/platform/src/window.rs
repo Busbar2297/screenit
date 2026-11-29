@@ -14,12 +14,14 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetShellWindow,
-    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsZoomed, SIZE_MAXIMIZED, SIZE_RESTORED, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-    WINDOWPLACEMENT, WM_SIZE, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsZoomed, SIZE_MAXIMIZED, SIZE_RESTORED,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW,
+    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPlacement,
+    SetWindowPos, ShowWindow, WINDOWPLACEMENT, WM_SIZE, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW,
 };
 
 /// Set when the window was maximized (or minimized from maximized) as it went to the tray,
@@ -285,9 +287,34 @@ pub fn focus_titled(title: &str) -> bool {
     let Some(h) = own_window(title) else {
         return false;
     };
-    // A window created while the main window is minimized can come up hidden.
-    // SAFETY: valid window handle owned by this process.
-    unsafe { ShowWindow(h, SW_SHOW) };
+    // A window created while the main window is parked off-screen can come up hidden, or at
+    // the parked coordinates, so Print Screen looks like it did nothing.
+    // SAFETY: valid window handle owned by this process. Metrics are plain queries.
+    unsafe {
+        ShowWindow(h, SW_SHOW);
+        let mut r = RECT::default();
+        let have = GetWindowRect(h, &mut r) != 0;
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+        let off = have && (r.right < vx || r.bottom < vy || r.left > vx + vw || r.top > vy + vh);
+        if off {
+            let w = (r.right - r.left).clamp(1, vw);
+            let ht = (r.bottom - r.top).clamp(1, vh);
+            SetWindowPos(h, -1isize as HWND, vx, vy, w, ht, SWP_SHOWWINDOW);
+        } else {
+            SetWindowPos(
+                h,
+                -1isize as HWND,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
+    }
     focus_window(h);
     true
 }

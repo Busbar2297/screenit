@@ -183,7 +183,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             auto_save_dir: None,
-            copy_to_clipboard: false,
+            copy_to_clipboard: true,
             include_cursor: false,
             default_step_radius: 14.0,
         }

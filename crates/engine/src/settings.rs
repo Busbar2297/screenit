@@ -20,6 +20,8 @@ pub struct General {
     pub start_minimized: bool,
     /// `editor` opens the editor after a capture, `silent` saves and stays out of the way.
     pub after_capture: String,
+    /// What the Print Screen key does: `region`, `fullscreen` or `last`.
+    pub print_screen: String,
     pub copy_to_clipboard: bool,
     pub include_cursor: bool,
     /// Empty means the default `<Pictures>\screenIt`.
@@ -33,7 +35,8 @@ impl Default for General {
             start_with_windows: false,
             start_minimized: true,
             after_capture: "editor".into(),
-            copy_to_clipboard: false,
+            print_screen: "region".into(),
+            copy_to_clipboard: true,
             include_cursor: false,
             save_dir: String::new(),
         }
@@ -298,6 +301,15 @@ impl Settings {
         if one_of("", &self.general.after_capture, &["editor", "silent"]).is_err() {
             self.general.after_capture = d.general.after_capture.clone();
         }
+        if one_of(
+            "",
+            &self.general.print_screen,
+            &["region", "fullscreen", "last"],
+        )
+        .is_err()
+        {
+            self.general.print_screen = d.general.print_screen.clone();
+        }
         if one_of("", &self.recording.codec, &["h264", "h265"]).is_err() {
             self.recording.codec = d.recording.codec.clone();
         }
@@ -344,6 +356,11 @@ impl Settings {
             "general.after_capture",
             &self.general.after_capture,
             &["editor", "silent"],
+        )?;
+        one_of(
+            "general.print_screen",
+            &self.general.print_screen,
+            &["region", "fullscreen", "last"],
         )?;
         one_of("recording.codec", &self.recording.codec, &["h264", "h265"])?;
         one_of(
@@ -515,6 +532,8 @@ mod tests {
         // an old file without the section still loads
         let old: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
         assert_eq!(old.speech, SpeechSettings::default());
+        assert!(old.general.copy_to_clipboard);
+        assert_eq!(old.general.print_screen, "region");
     }
 
     #[test]
@@ -558,6 +577,8 @@ mod tests {
         .unwrap();
         let s = Settings::load(&p);
         assert_eq!(s.general.after_capture, "editor");
+        assert_eq!(s.general.print_screen, "region");
+        assert!(s.general.copy_to_clipboard);
         assert_eq!(s.general.language, "de");
         assert_eq!(s.recording.fps, 30);
     }
@@ -580,6 +601,20 @@ mod tests {
         assert!(s.set_setting("version", json!(9)).is_err());
         assert!(s.set_setting("recording.fps", json!(0)).is_err());
         assert!(s.settings.is_silent(), "failed sets leave settings intact");
+    }
+
+    #[test]
+    fn a_bad_print_screen_value_falls_back_to_region() {
+        let p = tmp("prtsc");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(
+            &p,
+            r#"{"version":1,"general":{"print_screen":"nope","copy_to_clipboard":false}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.general.print_screen, "region");
+        assert!(!s.general.copy_to_clipboard);
     }
 
     #[test]

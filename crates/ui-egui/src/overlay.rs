@@ -74,6 +74,7 @@ pub fn drive(app: &mut UiApp, ctx: &egui::Context) {
         .with_title("screenIt capture")
         .with_decorations(false)
         .with_always_on_top()
+        .with_visible(true)
         .with_taskbar(false)
         .with_position(Pos2::new(b.x as f32 / ppp, b.y as f32 / ppp))
         .with_inner_size([b.w as f32 / ppp, b.h as f32 / ppp]);

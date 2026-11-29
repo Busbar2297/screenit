@@ -357,6 +357,11 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 - engine: video.polish accepts a recording with no event log when a sound edit is set (empty EventLog).
 
 
+## 2026-11-29 - Print Screen from the tray, region default, clipboard
+
+- Print Screen while parked in the tray never opened the capture screen: eframe skips `ui` for a hidden window, so the overlay was never created. Ask to paint while hidden and raise the capture window if it comes up off-screen.
+- A fresh install binds Print Screen to a region capture and copies the image to the clipboard. Settings > General (and the capture bar) chooses Region, Full screen or Last region; the next keypress uses it.
+
 ## 2026-11-19 - Release 0.2.34
 
 - Library: explicit rows of floor((w+gap)/(220+gap)) cards instead of horizontal_wrapped, which stopped wrapping in the maximized window.

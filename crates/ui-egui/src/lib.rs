@@ -139,6 +139,8 @@ pub(crate) enum Pending {
     ScrollOverlay,
     Fullscreen,
     Preset,
+    /// Capture the previous region again. Falls back to the region overlay when there is none.
+    LastRegion,
 }
 
 /// What the capture overlay's pick is for.
@@ -648,6 +650,15 @@ impl UiApp {
                 }
                 show = self.session.settings.opens_editor(None);
             }
+            Pending::LastRegion => {
+                if let Some(v) = self.run("capture.last_region", json!({})) {
+                    self.show_capture(&v);
+                    show = self.session.settings.opens_editor(None);
+                } else {
+                    self.start_capture(ctx, Pending::Overlay, None);
+                    return;
+                }
+            }
             Pending::Preset => {
                 let name = preset.unwrap_or_default();
                 let preset_open = self
@@ -766,6 +777,25 @@ impl UiApp {
         self.settle_after_capture();
     }
 
+    /// The preset Print Screen is bound to. Its selection is not what the key does; Settings is.
+    fn preset_is_print_screen(&self, name: &str) -> bool {
+        self.session.presets.iter().any(|p| {
+            p.name == name
+                && p.hotkey
+                    .as_deref()
+                    .is_some_and(|h| h.eq_ignore_ascii_case("PrintScreen"))
+        })
+    }
+
+    /// Print Screen follows Settings > General. A fresh install opens the region overlay.
+    fn start_print_screen(&mut self, ctx: &egui::Context) {
+        match self.session.settings.general.print_screen.as_str() {
+            "fullscreen" => self.start_capture(ctx, Pending::Fullscreen, None),
+            "last" => self.start_capture(ctx, Pending::LastRegion, None),
+            _ => self.start_capture(ctx, Pending::Overlay, None),
+        }
+    }
+
     fn drain_events(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.events.try_recv() {
             match ev {
@@ -773,16 +803,17 @@ impl UiApp {
                     self.status = screenit_i18n::t("status.recording_busy");
                 }
                 UiEvent::RunPreset(name) => {
-                    let all_in_one = self
-                        .session
-                        .presets
-                        .iter()
-                        .find(|p| p.name == name)
-                        .is_some_and(|p| matches!(&p.selection, Selection::Region { rect } if rect.is_empty()));
-                    if all_in_one {
-                        self.start_capture(ctx, Pending::Overlay, None);
+                    if self.preset_is_print_screen(&name) {
+                        self.start_print_screen(ctx);
                     } else {
-                        self.start_capture(ctx, Pending::Preset, Some(name));
+                        let all_in_one = self.session.presets.iter().find(|p| p.name == name).is_some_and(|p| {
+                            matches!(&p.selection, Selection::Region { rect } if rect.is_empty())
+                        });
+                        if all_in_one {
+                            self.start_capture(ctx, Pending::Overlay, None);
+                        } else {
+                            self.start_capture(ctx, Pending::Preset, Some(name));
+                        }
                     }
                 }
                 UiEvent::Show => {
@@ -1007,6 +1038,20 @@ impl eframe::App for UiApp {
         self.sync_language(ctx);
         self.poll_updates(ctx);
         self.drain_events(ctx);
+        // A window parked in the tray is hidden to eframe, so `ui` (and the capture overlay)
+        // never runs unless we ask to paint while hidden. The hotkey only reaches `logic`.
+        if self.overlay.is_some()
+            || self.pending.is_some()
+            || self.recording.is_some()
+            || self.scroll.is_some()
+            || self.toast.is_some()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+            if self.overlay.is_some() {
+                screenit_platform::window::focus_titled("screenIt capture");
+            }
+        }
         self.poll_ocr_jobs();
         self.run_pending(ctx);
         self.drive_scroll(ctx);
