@@ -20,7 +20,7 @@
     <!-- Full path of the installed exe. Finish on the last page starts it. -->
     <Property Id="WixShellExecTarget" Value="[#ScreenitExe]" />
     <CustomAction Id="LaunchApplication" BinaryKey="WixCA" DllEntry="WixShellExec"
-                  Impersonate="yes" Return="asyncNoWait" />
+                  Impersonate="yes" />
     <UI>
       <UIRef Id="WixUI_Minimal" />
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">NOT Installed</Publish>
