@@ -357,6 +357,10 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 - engine: video.polish accepts a recording with no event log when a sound edit is set (empty EventLog).
 
 
+## 2026-11-30 - Release 0.2.36
+
+- Installer finish page (WixUI_Minimal) tells the user screenIt is installed, and Finish starts it. Silent updates still use msiexec /qn and the updater relaunches the app.
+
 ## 2026-11-30 - Release 0.2.35
 
 - Version bump for Print Screen from the tray, the region default, and copying captures to the clipboard.

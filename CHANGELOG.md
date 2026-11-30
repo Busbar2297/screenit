@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.36
+
+- The installer says when screenIt is installed, and Finish opens the app.
+
 ## 0.2.35
 
 - Print Screen opens a region capture even when screenIt is in the tray.

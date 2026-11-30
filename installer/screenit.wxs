@@ -17,6 +17,14 @@
     <MediaTemplate EmbedCab="yes" />
     <Property Id="STARTUP" Value="1" />
     <Property Id="DESKTOP" Value="1" />
+    <!-- Full path of the installed exe. Finish on the last page starts it. -->
+    <Property Id="WixShellExecTarget" Value="[#ScreenitExe]" />
+    <CustomAction Id="LaunchApplication" BinaryKey="WixCA" DllEntry="WixShellExec"
+                  Impersonate="yes" Return="asyncNoWait" />
+    <UI>
+      <UIRef Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">NOT Installed</Publish>
+    </UI>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">

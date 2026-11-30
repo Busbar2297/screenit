@@ -307,8 +307,14 @@ fn wix_files(dir: &std::path::Path) -> Result<(String, String), String> {
             let key = format!("{rel}{n}");
             let cid = id(&key);
             let src = folder.join(&n);
+            // Stable id so the finish page can start this exact file.
+            let fid = if rel.is_empty() && n.eq_ignore_ascii_case("screenit.exe") {
+                "ScreenitExe".to_string()
+            } else {
+                format!("F{cid}")
+            };
             out.push_str(&format!(
-                "<Component Id=\"{cid}\" Guid=\"*\"><File Id=\"F{cid}\" Source=\"{}\" KeyPath=\"yes\" /></Component>\n",
+                "<Component Id=\"{cid}\" Guid=\"*\"><File Id=\"{fid}\" Source=\"{}\" KeyPath=\"yes\" /></Component>\n",
                 src.display()
             ));
             refs.push_str(&format!("<ComponentRef Id=\"{cid}\" />\n"));
@@ -360,14 +366,20 @@ fn msi() -> Result<(), String> {
     let obj = obj_dir.join("screenit.wixobj");
     let out = std::path::Path::new("release").join(format!("screenit-v{version}-windows-x64.msi"));
     let _ = std::fs::remove_file(&out);
+    let ui = wix.join("WixUIExtension.dll");
+    let util = wix.join("WixUtilExtension.dll");
     let ok = Command::new(wix.join("candle.exe"))
         .args([
             "-nologo",
             "-arch",
             "x64",
             &format!("-dVersion={version}"),
-            "-out",
+            "-ext",
         ])
+        .arg(&ui)
+        .arg("-ext")
+        .arg(&util)
+        .arg("-out")
         .arg(&obj)
         .arg(&wxs_path)
         .status()
@@ -395,7 +407,13 @@ fn msi() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     }
     let ok = Command::new(wix.join("light.exe"))
-        .args(["-nologo", "-sval", "-out"])
+        .args(["-nologo", "-sval", "-cultures:en-us", "-ext"])
+        .arg(&ui)
+        .arg("-ext")
+        .arg(&util)
+        .arg("-loc")
+        .arg("installer/ui_en-us.wxl")
+        .arg("-out")
         .arg(&out)
         .arg(&obj)
         .status()
