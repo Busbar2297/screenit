@@ -380,8 +380,8 @@ const STRIP_MIN_WIDTH: u32 = 120;
 struct CmpSpan {
     x0: u32,
     n: usize,
-    /// Columns at each edge that were the same in every frame. The result keeps them from the
-    /// first frame only, so a side menu shows once instead of once per screenful.
+    /// Columns at each edge that sat still next to a neighbouring frame. They are matched and
+    /// pasted from no frame but the first, so a side menu shows once instead of once per screenful.
     fixed_left: u32,
     fixed_right: u32,
 }
@@ -400,15 +400,17 @@ fn scrollbar_span(w: u32) -> CmpSpan {
     }
 }
 
-/// A column is fixed when every pixel in it is the same in both frames (a side menu, a margin).
-fn column_eq(a: &Raster, b: &Raster, x: u32) -> bool {
+/// A column is fixed when its top `rows` pixels are the same in both frames (a side menu, a
+/// margin). Only the top part is compared because a footer scrolling in at the bottom covers a
+/// pinned side menu too.
+fn column_eq(a: &Raster, b: &Raster, x: u32, rows: u32) -> bool {
     if a.width() != b.width() || a.height() != b.height() || x >= a.width() {
         return false;
     }
     let w = a.width() as usize;
     let x = x as usize;
     let (da, db) = (a.data(), b.data());
-    for y in 0..a.height() as usize {
+    for y in 0..rows.min(a.height()) as usize {
         let i = (y * w + x) * 4;
         let (Some(p), Some(q)) = (da.get(i..i + 4), db.get(i..i + 4)) else {
             return false;
@@ -420,32 +422,43 @@ fn column_eq(a: &Raster, b: &Raster, x: u32) -> bool {
     true
 }
 
-/// Left and right columns that never move between frames. Falls back to ignoring only the
-/// scrollbar when nothing is fixed, or when the fixed strips would leave nothing to compare.
-fn fixed_margins(frames: &[Raster]) -> CmpSpan {
-    let w = frames.first().map_or(0, Raster::width);
-    let h = frames.first().map_or(0, Raster::height);
+/// Left and right runs of columns that are identical in two frames, or `None` when the frames
+/// carry no information (different size, or the same picture).
+fn pair_margins(a: &Raster, b: &Raster, fallback: &CmpSpan) -> Option<(u32, u32)> {
+    let (w, h) = (a.width(), a.height());
+    if b.width() != w || b.height() != h || (0..h).all(|y| row_eq(a, y, b, y, fallback)) {
+        return None;
+    }
+    let rows = (h / 2).max(1);
+    let left = (0..w).take_while(|&x| column_eq(a, b, x, rows)).count() as u32;
+    let right = (0..w)
+        .take_while(|&i| column_eq(a, b, w - 1 - i, rows))
+        .count() as u32;
+    Some((left, right))
+}
+
+/// Columns to compare for frame `i`: skip edge columns that sit still next to either neighbour
+/// (a side menu, possibly one that only became sticky after the first scroll) and the scrollbar.
+/// Falls back to ignoring only the scrollbar when the fixed strips would leave too little.
+fn frame_span(frames: &[Raster], i: usize) -> CmpSpan {
+    let w = frames.get(i).map_or(0, Raster::width);
     let fallback = scrollbar_span(w);
-    let (mut left, mut right) = (w, w);
-    let mut any = false;
-    for pair in frames.windows(2) {
-        let (a, b) = (&pair[0], &pair[1]);
-        if a.width() != w || b.width() != w || a.height() != h || b.height() != h {
-            continue;
-        }
-        if (0..h).all(|y| row_eq(a, y, b, y, &fallback)) {
-            continue;
-        }
-        any = true;
-        left = left.min((0..w).take_while(|&x| column_eq(a, b, x)).count() as u32);
-        right = right.min((0..w).take_while(|&i| column_eq(a, b, w - 1 - i)).count() as u32);
-    }
-    if !any {
+    let Some(f) = frames.get(i) else {
         return fallback;
-    }
+    };
+    let prev = i.checked_sub(1).and_then(|p| frames.get(p));
+    let margins = [prev, frames.get(i + 1)]
+        .into_iter()
+        .flatten()
+        .filter_map(|o| pair_margins(f, o, &fallback))
+        .fold(None, |acc: Option<(u32, u32)>, (l, r)| {
+            Some(acc.map_or((l, r), |(al, ar)| (al.max(l), ar.max(r))))
+        });
+    let Some((left, fixed_right)) = margins else {
+        return fallback;
+    };
     // Keep ignoring the scrollbar even when the thumb moved, so that strip is not "fixed".
-    let fixed_right = right;
-    let right = right.max(w.saturating_sub(fallback.n as u32));
+    let right = fixed_right.max(w.saturating_sub(fallback.n as u32));
     if left.saturating_add(right).saturating_add(32) > w {
         return fallback;
     }
@@ -457,17 +470,42 @@ fn fixed_margins(frames: &[Raster]) -> CmpSpan {
     }
 }
 
-/// Draw the fixed edge columns from the first frame only (rows `0..first_end`), then continue
-/// them with that frame's last row down to `to`, instead of the copy each later frame brought.
-fn keep_fixed_columns(out: &mut Raster, first: &Raster, first_end: u32, to: u32, span: &CmpSpan) {
-    let w = out.width();
-    let right_start = w.saturating_sub(span.fixed_right);
-    let cols = (0..span.fixed_left.min(w)).chain(right_start.max(span.fixed_left)..w);
-    let last = first_end.saturating_sub(1);
+/// Where and how to paste one frame's page part (frame rows from `k` down) into the result.
+struct Paste<'a> {
+    page: &'a Raster,
+    frame: &'a Raster,
+    prev: Option<&'a Raster>,
+    k: u32,
+    y: u32,
+}
+
+/// Paste the page part of a frame at `p.y`. In its fixed edge columns, rows the result already
+/// has keep their pixels, and a new pixel that sat still since the previous frame (part of a
+/// pinned side menu) continues the pixel above it instead, so the menu shows once rather than
+/// once per screenful. Pixels that changed there, like a footer scrolling in, are pasted.
+fn paste_page(next: &mut Raster, acc: &Raster, p: &Paste<'_>, span: &CmpSpan) {
+    next.copy_from(p.page, 0, p.y as i32);
+    let w = next.width();
+    let right_start = w.saturating_sub(span.fixed_right).max(span.fixed_left);
+    let cols = (0..span.fixed_left.min(w)).chain(right_start..w);
     for x in cols {
-        for y in 0..to {
-            if let Some(p) = first.get(x as i32, y.min(last) as i32) {
-                out.put(x as i32, y as i32, p);
+        let xi = x as i32;
+        for row in p.y..p.y.saturating_add(p.page.height()) {
+            let keep = if row < acc.height() {
+                acc.get(xi, row as i32)
+            } else {
+                let fr = (p.k + row - p.y) as i32;
+                let still = p.prev.is_some_and(|q| {
+                    q.get(xi, fr).is_some() && q.get(xi, fr) == p.frame.get(xi, fr)
+                });
+                if still && row > 0 {
+                    next.get(xi, row as i32 - 1)
+                } else {
+                    None
+                }
+            };
+            if let Some(px) = keep {
+                next.put(xi, row as i32, px);
             }
         }
     }
@@ -514,17 +552,26 @@ fn row_diff_extent(a: &Raster, ya: u32, b: &Raster, yb: u32, span: &CmpSpan) -> 
     Some((first, diff.next_back().unwrap_or(first)))
 }
 
-/// The overlap lines up, allowing a floating button or badge that stays put on screen while
-/// the page moves under it: every row that differs must differ only inside one narrow band of
-/// columns. A wrong offset differs across the whole width of the text.
-fn overlap_matches(acc: &Raster, top: u32, f: &Raster, overlap: u32, span: &CmpSpan) -> bool {
-    let limit = span.n as u32 / 6;
+/// `rows` rows of `acc` from `top` line up with `f` from `f_top`, allowing a floating button,
+/// badge or notification that stays put on screen while the page moves under it: every row that
+/// differs must differ only inside one band at most a quarter of the compared width. A wrong
+/// offset differs across the whole width of the text.
+fn overlap_matches(
+    acc: &Raster,
+    top: u32,
+    f: &Raster,
+    f_top: u32,
+    rows: u32,
+    span: &CmpSpan,
+) -> bool {
+    let limit = span.n as u32 / 4;
     let mut band: Option<(u32, u32)> = None;
-    for i in 0..overlap {
-        if row_eq(acc, top + i, f, i, span) {
+    for i in 0..rows {
+        let (ya, yf) = (top + i, f_top + i);
+        if row_eq(acc, ya, f, yf, span) {
             continue;
         }
-        let Some((x0, x1)) = row_diff_extent(acc, top + i, f, i, span) else {
+        let Some((x0, x1)) = row_diff_extent(acc, ya, f, yf, span) else {
             return false;
         };
         let (l, r) = band.map_or((x0, x1), |(l, r)| (l.min(x0), r.max(x1)));
@@ -580,13 +627,9 @@ fn crop_rows(f: &Raster, y0: u32, rows: u32) -> Result<Raster, CaptureError> {
 /// result. Identical frames are skipped.
 pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
     let first = frames.first().ok_or(CaptureError::Empty)?;
-    let span = fixed_margins(frames);
-    let (hdr, ftr) = fixed_bands(frames, &span);
+    let (hdr, ftr) = fixed_bands(frames, &scrollbar_span(first.width()));
     if hdr == 0 && ftr == 0 {
-        let mut out = stitch_body(frames, &span)?;
-        let total = out.height();
-        keep_fixed_columns(&mut out, first, first.height(), total, &span);
-        return Ok(out);
+        return stitch_body(frames);
     }
     let w = first.width();
     let bodies: Result<Vec<Raster>, CaptureError> = frames
@@ -598,18 +641,11 @@ pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
             crop_rows(f, hdr, f.height() - hdr - ftr)
         })
         .collect();
-    let body = stitch_body(&bodies?, &span)?;
+    let body = stitch_body(&bodies?)?;
     let last = frames.last().unwrap_or(first);
     let mut out = Raster::new(w, hdr + body.height() + ftr, [0; 4])?;
     out.copy_from(first, 0, 0);
     out.copy_from(&body, 0, hdr as i32);
-    keep_fixed_columns(
-        &mut out,
-        first,
-        first.height() - ftr,
-        hdr + body.height(),
-        &span,
-    );
     if ftr > 0 {
         let footer = crop_rows(last, last.height() - ftr, ftr)?;
         out.copy_from(&footer, 0, (hdr + body.height()) as i32);
@@ -617,45 +653,136 @@ pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
     Ok(out)
 }
 
-fn stitch_body(frames: &[Raster], span: &CmpSpan) -> Result<Raster, CaptureError> {
+/// Rows at the top of frame `i` that sit still on screen next to a neighbouring frame: a menu
+/// bar that only becomes sticky once the page has scrolled past a banner. Such rows cover the
+/// page, so they are neither matched nor pasted. At most half the frame.
+fn sticky_top(frames: &[Raster], i: usize, span: &CmpSpan) -> u32 {
+    let Some(f) = frames.get(i) else {
+        return 0;
+    };
+    let h = f.height();
+    let same = |o: Option<&Raster>| {
+        o.filter(|o| o.height() == h && !frames_equal(f, o, span))
+            .map_or(0, |o| {
+                (0..h).take_while(|&y| row_eq(f, y, o, y, span)).count() as u32
+            })
+    };
+    let prev = i.checked_sub(1).and_then(|p| frames.get(p));
+    same(prev).max(same(frames.get(i + 1))).min(h / 2)
+}
+
+/// How far `f` reaches below the bottom of `acc`, comparing `f` from row `k` down.
+fn find_shift(acc: &Raster, f: &Raster, k: u32, span: &CmpSpan) -> Option<u32> {
+    let h = f.height();
+    (0..h.saturating_sub(k)).find(|&s| {
+        let overlap = h - s;
+        if acc.height() < overlap {
+            return false;
+        }
+        let top = acc.height() - overlap;
+        let rows = overlap - k;
+        overlap_matches(acc, top + k, f, k, rows, span) && (rows < 2 || rows_vary(f, k, rows, span))
+    })
+}
+
+/// Where a frame's rows from `k` down landed in the stitched body.
+struct Placement<'a> {
+    frame: &'a Raster,
+    k: u32,
+    y: u32,
+}
+
+/// A fixed badge or toast covers a given page row in only one of the frames that saw it, so where
+/// three or more frames saw a pixel the majority value wins. A pinned menu shows different items
+/// on a page row in each frame, so it has no majority and is left as pasted.
+fn vote_overlays(out: &mut Raster, placed: &[Placement<'_>]) {
+    let stride = out.width() as usize * 4;
+    for r in 0..out.height() {
+        let rows: Vec<&[u8]> = placed
+            .iter()
+            .filter_map(|p| {
+                let fr = p.k.checked_add(r.checked_sub(p.y)?)?;
+                if fr >= p.frame.height() {
+                    return None;
+                }
+                let start = fr as usize * stride;
+                p.frame.data().get(start..start.saturating_add(stride))
+            })
+            .collect();
+        if rows.len() < 3 {
+            continue;
+        }
+        let start = r as usize * stride;
+        let Some(dst) = out.data_mut().get_mut(start..start.saturating_add(stride)) else {
+            continue;
+        };
+        let wins = |v: &[u8], i: usize| {
+            rows.iter().filter(|s| s.get(i..i + 4) == Some(v)).count() * 2 > rows.len()
+        };
+        for i in (0..stride).step_by(4) {
+            let Some(cur) = dst.get(i..i + 4) else {
+                continue;
+            };
+            if wins(cur, i) {
+                continue;
+            }
+            if let Some(v) = rows
+                .iter()
+                .filter_map(|s| s.get(i..i + 4))
+                .find(|v| wins(v, i))
+            {
+                if let Some(d) = dst.get_mut(i..i + 4) {
+                    d.copy_from_slice(v);
+                }
+            }
+        }
+    }
+}
+
+fn stitch_body(frames: &[Raster]) -> Result<Raster, CaptureError> {
     let first = frames.first().ok_or(CaptureError::Empty)?;
     let w = first.width();
     let mut acc = first.clone();
-    for f in &frames[1..] {
+    let mut placed = vec![Placement {
+        frame: first,
+        k: 0,
+        y: 0,
+    }];
+    for (idx, f) in frames.iter().enumerate().skip(1) {
         if f.width() != w {
             return Err(CaptureError::BadSelection("frames differ in width".into()));
         }
         let h = f.height();
-        let mut shift = None;
-        for s in 0..h {
-            let overlap = h - s;
-            let top = acc.height().saturating_sub(overlap);
-            if acc.height() < overlap {
-                continue;
-            }
-            if overlap_matches(&acc, top, f, overlap, span)
-                && (overlap < 2 || rows_vary(f, 0, overlap, span))
-            {
-                shift = Some(s);
+        let span = frame_span(frames, idx);
+        let sticky = sticky_top(frames, idx, &span);
+        let mut found = None;
+        for k in [sticky, 0] {
+            found = find_shift(&acc, f, k, &span).map(|s| (s, k));
+            if found.is_some() || k == 0 {
                 break;
             }
         }
-        match shift {
-            Some(0) => {}
-            Some(s) => {
-                let mut next = Raster::new(w, acc.height() + s, [0; 4])?;
-                next.copy_from(&acc, 0, 0);
-                next.copy_from(f, 0, (acc.height() + s - h) as i32);
-                acc = next;
-            }
-            None => {
-                let mut next = Raster::new(w, acc.height() + h, [0; 4])?;
-                next.copy_from(&acc, 0, 0);
-                next.copy_from(f, 0, acc.height() as i32);
-                acc = next;
-            }
-        }
+        let (shift, k) = found.map_or((None, sticky), |(s, k)| (Some(s), k));
+        let page = crop_rows(f, k, h - k)?;
+        let (height, y) = match shift {
+            Some(0) => continue,
+            Some(s) => (acc.height() + s, acc.height() + s + k - h),
+            None => (acc.height() + page.height(), acc.height()),
+        };
+        let mut next = Raster::new(w, height, [0; 4])?;
+        next.copy_from(&acc, 0, 0);
+        let paste = Paste {
+            page: &page,
+            frame: f,
+            prev: frames.get(idx - 1),
+            k,
+            y,
+        };
+        paste_page(&mut next, &acc, &paste, &span);
+        acc = next;
+        placed.push(Placement { frame: f, k, y });
     }
+    vote_overlays(&mut acc, &placed);
     Ok(acc)
 }
 
@@ -1199,6 +1326,93 @@ mod tests {
             Some([0, 200, 0, 255]),
             "the last one stays"
         );
+    }
+
+    /// Short scroll steps: every page row is seen by several frames, but a fixed badge covers it
+    /// in only one of them, so the badge is not repeated down the page.
+    #[test]
+    fn stitch_does_not_repeat_a_fixed_badge() {
+        let (h, hdr, ftr) = (40, 6, 4);
+        let badge = [0, 200, 0, 255];
+        let frames: Vec<Raster> = (0..6)
+            .map(|i| {
+                let mut r = window(h, hdr, ftr, i * 8);
+                for y in 10..14 {
+                    for x in 150..165 {
+                        r.put(x, y, badge);
+                    }
+                }
+                r
+            })
+            .collect();
+        let out = stitch_vertical(&frames).unwrap();
+        assert_eq!(out.height(), hdr + (h - hdr - ftr) + 40 + ftr);
+        let rows: Vec<u32> = (0..out.height())
+            .filter(|&y| out.get(155, y as i32) == Some(badge))
+            .collect();
+        // Rows seen by only two frames have no majority, so the second frame's badge stays too.
+        assert_eq!(rows, vec![10, 11, 12, 13, 18, 19, 20, 21]);
+        assert_eq!(out.get(155, 30).map(|p| p[0]), Some(24));
+    }
+
+    /// A menu bar scrolls with the page at first, then sticks under the browser bar once the
+    /// banner above it is gone. Each later frame used to be pasted whole, menu bar included.
+    #[test]
+    fn stitch_handles_a_menu_bar_that_becomes_sticky() {
+        let (h, hdr, ftr) = (40, 6, 4);
+        let nav = [200, 200, 0, 255];
+        let mut frames = vec![window(h, hdr, ftr, 0)];
+        for offset in [15, 30] {
+            let mut r = window(h, hdr, ftr, offset);
+            for y in hdr..hdr + 6 {
+                for x in 0..200 {
+                    r.put(x, y as i32, nav);
+                }
+            }
+            frames.push(r);
+        }
+        let out = stitch_vertical(&frames).unwrap();
+        assert_eq!(out.height(), hdr + (h - hdr - ftr) + 30 + ftr);
+        assert!(
+            (hdr..out.height()).all(|y| out.get(10, y as i32) != Some(nav)),
+            "the pinned menu bar is not pasted into the page"
+        );
+        // Rows the menu bar covered in the second frame come from the first.
+        assert_eq!(out.get(10, 23).map(|p| p[0]), Some(17));
+        assert_eq!(out.get(10, 60).map(|p| p[0]), Some(54));
+    }
+
+    /// A side menu scrolls with the page in the first frame and is pinned from then on, so it is
+    /// fixed between later frames but not between the first two.
+    #[test]
+    fn stitch_handles_a_side_menu_that_becomes_sticky() {
+        let (h, hdr, ftr) = (40, 6, 4);
+        let bg = [240, 240, 240, 255];
+        // Ten menu items starting at `top`, plain background elsewhere in the menu column.
+        let menu = |y: u32, top: u32| {
+            if (top..top + 10).contains(&y) {
+                [20, ((y - top) * 7) as u8, 40, 255]
+            } else {
+                bg
+            }
+        };
+        let paint = |offset: u32, top: u32| {
+            let mut r = window(h, hdr, ftr, offset);
+            for y in hdr..h - ftr {
+                for x in 0..36 {
+                    r.put(x, y as i32, menu(y, top));
+                }
+            }
+            r
+        };
+        // Natural place lower down first, pinned at the top afterwards.
+        let frames = vec![paint(0, hdr + 8), paint(15, hdr), paint(30, hdr)];
+        let out = stitch_vertical(&frames).unwrap();
+        assert_eq!(out.height(), hdr + (h - hdr - ftr) + 30 + ftr);
+        for y in hdr..out.height() - ftr {
+            assert_eq!(out.get(10, y as i32), Some(menu(y, hdr + 8)), "row {y}");
+        }
+        assert_eq!(out.get(40, (hdr + 45) as i32).map(|p| p[0]), Some(45));
     }
 
     /// Text lines that only line up one row apart must not be taken for a scroll offset.

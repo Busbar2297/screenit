@@ -382,6 +382,13 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 - Hover: the wheel left the pointer mid-page, highlighting a different row each frame. ScreenSource::move_cursor + engine park_cursor move it beside the area (or onto its right edge) before the first grab and after each scroll.
 - Fixed edge columns are drawn from the first frame and extended with its last row. The sticky footer pastes only the footer rows; it used to paste the whole last frame, which put a header copy mid-image.
 
+## 2026-12-01 - Scrolling capture in Chrome (menus that become sticky)
+
+- Chrome repro (page2.html): the banner scrolls away, then the menu bar and side menu stick; a wide toast and a fixed badge float on top. 7 frames stitched to 9724 px; now 3465.
+- Per frame: sticky_top crops rows pinned at the top against a non-identical neighbour (retry with k=0), and frame_span takes fixed columns from neighbour pairs over the top half only (a footer entering the menu columns broke the full-height test). The overlay band limit is n/4.
+- paste_page keeps the accumulated pixels in fixed columns; new rows there continue the row above unless the frame changed since the previous frame.
+- vote_overlays: where 3+ frames saw a body pixel, the majority value wins, which drops repeated fixed badges and scrollbar thumbs. Rows seen by only two frames keep the pasted value, so the second frame's badge stays.
+
 ## 2026-12-01 - Release 0.2.37
 
 - Version bump so the scrolling-capture stitch fix ships in the installer.

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Scrolling capture of web pages joins into one page when a floating "back to top" button or a row that highlights under the mouse is on screen. A fixed side menu now shows once instead of once per screenful, and a sticky header no longer reappears in the middle.
+- Scrolling capture in Chrome joins pages whose menu bar or side menu only becomes sticky after the first scroll, or that show a notification over the page. A fixed badge or toast is no longer repeated down the page.
 
 ## 0.2.37
 
