@@ -343,6 +343,15 @@ impl ScreenSource for Win32Screen {
         Ok(())
     }
 
+    fn move_cursor(&self, at: Point) -> Result<(), CaptureError> {
+        // SAFETY: plain cursor move, no pointers.
+        let ok = unsafe { SetCursorPos(at.x, at.y) };
+        if ok == 0 {
+            return Err(platform("SetCursorPos failed"));
+        }
+        Ok(())
+    }
+
     fn secret_fields(&self, rect: Rect) -> Vec<Rect> {
         let ids: Vec<u64> = self
             .windows()

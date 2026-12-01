@@ -21,7 +21,36 @@ fn plain_opts(a: &Args<'_>, s: &Session) -> Result<Opts, CommandError> {
     })
 }
 
-/// Scroll the content under the region repeatedly until the picture stops changing, then stitch.
+/// Move the pointer off the captured area so no row is drawn hovered: a hover highlight sits at a
+/// different place on the page in every frame, and those frames then cannot be joined. Next to
+/// the area when a monitor has room there, otherwise onto its right edge (the scrollbar strip the
+/// stitcher ignores).
+pub(crate) fn park_cursor(src: &dyn cap::ScreenSource, r: Rect) {
+    let (cx, cy) = (r.x + r.w as i32 / 2, r.y + r.h as i32 / 2);
+    let right = r.x.saturating_add(r.w as i32);
+    let bottom = r.y.saturating_add(r.h as i32);
+    let outside = [
+        Point::new(right.saturating_add(8), cy),
+        Point::new(r.x.saturating_sub(8), cy),
+        Point::new(cx, bottom.saturating_add(8)),
+        Point::new(cx, r.y.saturating_sub(8)),
+    ];
+    let monitors = src.monitors().unwrap_or_default();
+    let on_screen = |p: &Point| {
+        monitors.iter().any(|m| {
+            p.x >= m.rect.x
+                && p.y >= m.rect.y
+                && p.x < m.rect.x.saturating_add(m.rect.w as i32)
+                && p.y < m.rect.y.saturating_add(m.rect.h as i32)
+        })
+    };
+    let spot = outside
+        .into_iter()
+        .find(on_screen)
+        .unwrap_or_else(|| Point::new(right.saturating_sub(4), cy));
+    let _ = src.move_cursor(spot);
+}
+
 /// Scroll the content under the middle of `r` once, wait for it to settle, and return the new
 /// picture, or `None` when it equals `prev` (the end of the content).
 fn scroll_once(
@@ -35,6 +64,7 @@ fn scroll_once(
     let centre = Point::new(r.x + r.w as i32 / 2, r.y + r.h as i32 / 2);
     src.scroll(centre, notches).map_err(CommandError::failed)?;
     s.services.clock.sleep_ms(settle);
+    park_cursor(src.as_ref(), r);
     // Wait until the picture is stable (smooth scrolling / delayed repaint) before using it.
     let mut next = src.grab(r).map_err(CommandError::failed)?;
     for _ in 0..8 {
@@ -105,6 +135,8 @@ fn scroll_auto(s: &mut Session, p: &Value) -> CmdResult {
     let notches = a.opt_i32("notches")?.unwrap_or(3).clamp(1, 20);
     let settle = a.opt_u32("settle_ms")?.unwrap_or(150).min(5_000);
     let src = s.screen()?;
+    park_cursor(src.as_ref(), r);
+    s.services.clock.sleep_ms(settle);
     let mut frames = vec![src.grab(r).map_err(CommandError::failed)?];
     for _ in 1..max_pages {
         let Some(next) = scroll_once(s, r, notches, settle, frames.last())? else {

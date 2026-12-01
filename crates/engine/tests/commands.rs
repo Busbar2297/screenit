@@ -287,12 +287,14 @@ fn scroll_step_walks_to_the_end_and_finish_stitches() {
     let content = pattern(80, 400);
     let screen =
         FakeScreen::new(200, 150).with_scroller(content.clone(), Rect::new(0, 0, 80, 100), 30);
+    let moved = screen.moved_to.clone();
     let (mut s, _) = fake_session(10, 10);
     s.services.screen = Some(Arc::new(screen));
     assert!(
         s.dispatch("capture.scroll.step", &json!({})).is_err(),
         "needs begin first"
     );
+    let view = Rect::new(0, 0, 80, 100);
     s.dispatch("capture.scroll.begin", &json!({"x":0,"y":0,"w":80,"h":100}))
         .unwrap();
     assert!(
@@ -314,6 +316,13 @@ fn scroll_step_walks_to_the_end_and_finish_stitches() {
         .dispatch("capture.scroll.finish", &json!({"clipboard": false}))
         .unwrap();
     assert_eq!(r["height"], 400);
+    // The pointer is kept off the page before every grab, so no row is drawn hovered.
+    let moved = moved.lock().unwrap();
+    assert!(
+        moved.len() > steps,
+        "parked before the first grab and after each scroll"
+    );
+    assert!(moved.iter().all(|p| !view.contains(*p)), "{moved:?}");
 }
 
 #[test]

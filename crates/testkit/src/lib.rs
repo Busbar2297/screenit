@@ -74,6 +74,8 @@ pub struct FakeScreen {
     pub scroller: Mutex<Option<FakeScroller>>,
     /// Rectangles reported as password fields.
     pub secrets: Vec<Rect>,
+    /// Every point the pointer was moved to with `move_cursor`.
+    pub moved_to: Arc<Mutex<Vec<Point>>>,
 }
 
 pub struct FakeScroller {
@@ -91,6 +93,7 @@ impl FakeScreen {
             cursor: None,
             scroller: Mutex::new(None),
             secrets: Vec::new(),
+            moved_to: Arc::new(Mutex::new(Vec::new())),
         }
     }
     pub fn with_secret_field(mut self, rect: Rect) -> Self {
@@ -167,6 +170,10 @@ impl ScreenSource for FakeScreen {
             .ok_or_else(|| CaptureError::Platform("nothing scrolls here".into()))?;
         let max = sc.content.height() as i32 - sc.view.h as i32;
         sc.offset = (sc.offset + notches * sc.px_per_notch).clamp(0, max.max(0));
+        Ok(())
+    }
+    fn move_cursor(&self, at: Point) -> Result<(), CaptureError> {
+        self.moved_to.lock().unwrap().push(at);
         Ok(())
     }
     fn object_at(&self, p: Point) -> Option<WindowInfo> {

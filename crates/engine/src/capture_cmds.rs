@@ -244,6 +244,8 @@ fn scroll_begin(s: &mut Session, p: &Value) -> CmdResult {
     let a = Args::new(p, &["x", "y", "w", "h"])?;
     let r = rect_keys(&a)?;
     let src = s.screen()?;
+    crate::advanced_cmds::park_cursor(src.as_ref(), r);
+    s.services.clock.sleep_ms(150);
     let first = src.grab(r).map_err(CommandError::failed)?;
     s.scroll_frames = Some((r, vec![first]));
     Ok(json!({"frames": 1}))

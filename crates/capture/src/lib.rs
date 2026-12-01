@@ -76,6 +76,10 @@ pub trait ScreenSource: Send + Sync {
             "scrolling is not supported by this screen source".into(),
         ))
     }
+    /// Put the mouse pointer at `at`, so it stops hovering the content being captured.
+    fn move_cursor(&self, _at: Point) -> Result<(), CaptureError> {
+        Ok(())
+    }
     /// Deepest UI element (child window / control) under the point.
     fn object_at(&self, _p: Point) -> Option<WindowInfo> {
         None
@@ -376,19 +380,23 @@ const STRIP_MIN_WIDTH: u32 = 120;
 struct CmpSpan {
     x0: u32,
     n: usize,
+    /// Columns at each edge that were the same in every frame. The result keeps them from the
+    /// first frame only, so a side menu shows once instead of once per screenful.
+    fixed_left: u32,
+    fixed_right: u32,
 }
 
 fn scrollbar_span(w: u32) -> CmpSpan {
-    if w >= STRIP_MIN_WIDTH {
-        CmpSpan {
-            x0: 0,
-            n: (w - SCROLLBAR_STRIP) as usize,
-        }
+    let n = if w >= STRIP_MIN_WIDTH {
+        w - SCROLLBAR_STRIP
     } else {
-        CmpSpan {
-            x0: 0,
-            n: w as usize,
-        }
+        w
+    };
+    CmpSpan {
+        x0: 0,
+        n: n as usize,
+        fixed_left: 0,
+        fixed_right: 0,
     }
 }
 
@@ -436,6 +444,7 @@ fn fixed_margins(frames: &[Raster]) -> CmpSpan {
         return fallback;
     }
     // Keep ignoring the scrollbar even when the thumb moved, so that strip is not "fixed".
+    let fixed_right = right;
     let right = right.max(w.saturating_sub(fallback.n as u32));
     if left.saturating_add(right).saturating_add(32) > w {
         return fallback;
@@ -443,6 +452,24 @@ fn fixed_margins(frames: &[Raster]) -> CmpSpan {
     CmpSpan {
         x0: left,
         n: (w - left - right) as usize,
+        fixed_left: left,
+        fixed_right,
+    }
+}
+
+/// Draw the fixed edge columns from the first frame only (rows `0..first_end`), then continue
+/// them with that frame's last row down to `to`, instead of the copy each later frame brought.
+fn keep_fixed_columns(out: &mut Raster, first: &Raster, first_end: u32, to: u32, span: &CmpSpan) {
+    let w = out.width();
+    let right_start = w.saturating_sub(span.fixed_right);
+    let cols = (0..span.fixed_left.min(w)).chain(right_start.max(span.fixed_left)..w);
+    let last = first_end.saturating_sub(1);
+    for x in cols {
+        for y in 0..to {
+            if let Some(p) = first.get(x as i32, y.min(last) as i32) {
+                out.put(x as i32, y as i32, p);
+            }
+        }
     }
 }
 
@@ -470,6 +497,41 @@ fn row_eq(a: &Raster, ya: u32, b: &Raster, yb: u32, span: &CmpSpan) -> bool {
                 return false;
             }
         }
+    }
+    true
+}
+
+/// Leftmost and rightmost differing pixel of a row that is not equal under [`row_eq`].
+fn row_diff_extent(a: &Raster, ya: u32, b: &Raster, yb: u32, span: &CmpSpan) -> Option<(u32, u32)> {
+    let (x, y) = (row_bytes(a, ya, span)?, row_bytes(b, yb, span)?);
+    let mut diff = x
+        .chunks_exact(4)
+        .zip(y.chunks_exact(4))
+        .enumerate()
+        .filter(|(_, (p, q))| p != q)
+        .map(|(i, _)| span.x0 + i as u32);
+    let first = diff.next()?;
+    Some((first, diff.next_back().unwrap_or(first)))
+}
+
+/// The overlap lines up, allowing a floating button or badge that stays put on screen while
+/// the page moves under it: every row that differs must differ only inside one narrow band of
+/// columns. A wrong offset differs across the whole width of the text.
+fn overlap_matches(acc: &Raster, top: u32, f: &Raster, overlap: u32, span: &CmpSpan) -> bool {
+    let limit = span.n as u32 / 6;
+    let mut band: Option<(u32, u32)> = None;
+    for i in 0..overlap {
+        if row_eq(acc, top + i, f, i, span) {
+            continue;
+        }
+        let Some((x0, x1)) = row_diff_extent(acc, top + i, f, i, span) else {
+            return false;
+        };
+        let (l, r) = band.map_or((x0, x1), |(l, r)| (l.min(x0), r.max(x1)));
+        if r - l >= limit {
+            return false;
+        }
+        band = Some((l, r));
     }
     true
 }
@@ -521,7 +583,10 @@ pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
     let span = fixed_margins(frames);
     let (hdr, ftr) = fixed_bands(frames, &span);
     if hdr == 0 && ftr == 0 {
-        return stitch_body(frames, &span);
+        let mut out = stitch_body(frames, &span)?;
+        let total = out.height();
+        keep_fixed_columns(&mut out, first, first.height(), total, &span);
+        return Ok(out);
     }
     let w = first.width();
     let bodies: Result<Vec<Raster>, CaptureError> = frames
@@ -538,12 +603,16 @@ pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
     let mut out = Raster::new(w, hdr + body.height() + ftr, [0; 4])?;
     out.copy_from(first, 0, 0);
     out.copy_from(&body, 0, hdr as i32);
+    keep_fixed_columns(
+        &mut out,
+        first,
+        first.height() - ftr,
+        hdr + body.height(),
+        &span,
+    );
     if ftr > 0 {
-        out.copy_from(
-            last,
-            0,
-            (hdr + body.height()) as i32 - (last.height() - ftr) as i32,
-        );
+        let footer = crop_rows(last, last.height() - ftr, ftr)?;
+        out.copy_from(&footer, 0, (hdr + body.height()) as i32);
     }
     Ok(out)
 }
@@ -564,8 +633,9 @@ fn stitch_body(frames: &[Raster], span: &CmpSpan) -> Result<Raster, CaptureError
             if acc.height() < overlap {
                 continue;
             }
-            let matches = (0..overlap).all(|i| row_eq(&acc, top + i, f, i, span));
-            if matches && (overlap < 2 || rows_vary(f, 0, overlap, span)) {
+            if overlap_matches(&acc, top, f, overlap, span)
+                && (overlap < 2 || rows_vary(f, 0, overlap, span))
+            {
                 shift = Some(s);
                 break;
             }
@@ -1104,6 +1174,52 @@ mod tests {
         assert_eq!(out.get(0, (hdr + 45) as i32).map(|p| p[0]), Some(45));
     }
 
+    /// A round "back to top" button floats over the page at the same screen spot in every frame.
+    #[test]
+    fn stitch_ignores_a_floating_button() {
+        let (h, hdr, ftr) = (40, 6, 4);
+        let mut frames = Vec::new();
+        for offset in [0, 15, 30] {
+            let mut r = window(h, hdr, ftr, offset);
+            for y in 26..32 {
+                for x in 150..165 {
+                    r.put(x, y, [0, 200, 0, 255]);
+                }
+            }
+            frames.push(r);
+        }
+        let out = stitch_vertical(&frames).unwrap();
+        assert_eq!(out.height(), hdr + (h - hdr - ftr) + 30 + ftr);
+        // Earlier frames' buttons are covered by the next frame's page content, and the header
+        // appears only at the top.
+        assert_eq!(out.get(155, 30).map(|p| p[0]), Some(24));
+        assert!((hdr..out.height()).all(|y| out.get(0, y as i32) != Some([250, 10, 10, 255])));
+        assert_eq!(
+            out.get(155, 58),
+            Some([0, 200, 0, 255]),
+            "the last one stays"
+        );
+    }
+
+    /// Text lines that only line up one row apart must not be taken for a scroll offset.
+    #[test]
+    fn stitch_rejects_an_offset_that_differs_across_the_row() {
+        let page = |rows: u32, start: u32| {
+            let mut r = Raster::new(200, rows, [255, 255, 255, 255]).unwrap();
+            for y in 0..rows {
+                let v = y + start;
+                for x in 0..176u32 {
+                    if (x * 7 + v * 13) % 11 < 4 {
+                        r.put(x as i32, y as i32, [v as u8, 0, 0, 255]);
+                    }
+                }
+            }
+            r
+        };
+        let out = stitch_vertical(&[page(20, 0), page(20, 100)]).unwrap();
+        assert_eq!(out.height(), 40);
+    }
+
     /// A side menu that stays put while the page moves. Matching whole rows used to fail, so
     /// each screenshot was pasted in full under the last one.
     #[test]
@@ -1121,7 +1237,11 @@ mod tests {
         }
         let out = stitch_vertical(&frames).unwrap();
         assert_eq!(out.height(), hdr + (h - hdr - ftr) + 30 + ftr);
-        assert_eq!(out.get(0, 10).map(|p| p[0]), Some(20), "the menu stays");
+        assert_eq!(out.get(0, 10), Some([20, 30, 40, 255]), "the menu stays");
+        // The menu is the first frame's, and below that screenful it continues with its last
+        // row instead of a copy from each later frame.
+        assert_eq!(out.get(10, 30), Some([20, 90, 40, 255]));
+        assert_eq!(out.get(10, 60), Some([20, 105, 40, 255]));
         assert_eq!(out.get(40, (hdr + 45) as i32).map(|p| p[0]), Some(45));
     }
 

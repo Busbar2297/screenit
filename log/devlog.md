@@ -375,6 +375,13 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 - Library: explicit rows of floor((w+gap)/(220+gap)) cards instead of horizontal_wrapped, which stopped wrapping in the maximized window.
 - poll_polish opens the rendered video via open_video_file (shared with the Library open).
 
+## 2026-12-01 - Scrolling capture of real web pages
+
+- Reproduced in Edge with `crates/platform/examples/scroll_probe.rs` (fixed side menu, sticky header, floating back-to-top button, rows with :hover). 0.2.37 still stacked frames for two reasons.
+- Floating button: rows under it differ by 3.5%, over the 1% row limit. overlap_matches now accepts an offset when every differing row differs only inside one band narrower than 1/6 of the compared width. Wrong offsets on that table came within 1.6% by area, so an area tolerance was not safe.
+- Hover: the wheel left the pointer mid-page, highlighting a different row each frame. ScreenSource::move_cursor + engine park_cursor move it beside the area (or onto its right edge) before the first grab and after each scroll.
+- Fixed edge columns are drawn from the first frame and extended with its last row. The sticky footer pastes only the footer rows; it used to paste the whole last frame, which put a header copy mid-image.
+
 ## 2026-12-01 - Release 0.2.37
 
 - Version bump so the scrolling-capture stitch fix ships in the installer.
