@@ -378,6 +378,7 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 ## 2026-12-01 - Release 0.2.37
 
 - Version bump so the scrolling-capture stitch fix ships in the installer.
+- candle.exe gets the same publisher-policy opt-out as light.exe, so an older WiX install cannot make the MSI build load the wrong wix.dll.
 
 ## 2026-12-01 - Scrolling capture with a fixed side menu
 
