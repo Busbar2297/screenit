@@ -374,3 +374,7 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 
 - Library: explicit rows of floor((w+gap)/(220+gap)) cards instead of horizontal_wrapped, which stopped wrapping in the maximized window.
 - poll_polish opens the rendered video via open_video_file (shared with the Library open).
+
+## 2026-12-01 - Scrolling capture with a fixed side menu
+
+- stitch_vertical only ignored a right-hand scrollbar. A side menu that stays put made every row miss, so each screenshot was pasted in full under the last one. Matching now skips columns that do not move between frames.

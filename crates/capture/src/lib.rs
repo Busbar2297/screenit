@@ -370,24 +370,98 @@ const SCROLLBAR_STRIP: u32 = 24;
 /// Strips are only ignored on frames at least this wide.
 const STRIP_MIN_WIDTH: u32 = 120;
 
-/// Pixels (not bytes) compared per row: the width minus the scrollbar strip.
-fn cmp_width(w: u32) -> usize {
+/// Columns compared in a row: skip a fixed side panel on the left and a scrollbar (or fixed
+/// panel) on the right. A side menu that does not scroll must not be part of the match, or no
+/// row lines up and each screenshot is pasted in full underneath the last one.
+struct CmpSpan {
+    x0: u32,
+    n: usize,
+}
+
+fn scrollbar_span(w: u32) -> CmpSpan {
     if w >= STRIP_MIN_WIDTH {
-        (w - SCROLLBAR_STRIP) as usize
+        CmpSpan {
+            x0: 0,
+            n: (w - SCROLLBAR_STRIP) as usize,
+        }
     } else {
-        w as usize
+        CmpSpan {
+            x0: 0,
+            n: w as usize,
+        }
     }
 }
 
+/// A column is fixed when every pixel in it is the same in both frames (a side menu, a margin).
+fn column_eq(a: &Raster, b: &Raster, x: u32) -> bool {
+    if a.width() != b.width() || a.height() != b.height() || x >= a.width() {
+        return false;
+    }
+    let w = a.width() as usize;
+    let x = x as usize;
+    let (da, db) = (a.data(), b.data());
+    for y in 0..a.height() as usize {
+        let i = (y * w + x) * 4;
+        let (Some(p), Some(q)) = (da.get(i..i + 4), db.get(i..i + 4)) else {
+            return false;
+        };
+        if p != q {
+            return false;
+        }
+    }
+    true
+}
+
+/// Left and right columns that never move between frames. Falls back to ignoring only the
+/// scrollbar when nothing is fixed, or when the fixed strips would leave nothing to compare.
+fn fixed_margins(frames: &[Raster]) -> CmpSpan {
+    let w = frames.first().map_or(0, Raster::width);
+    let h = frames.first().map_or(0, Raster::height);
+    let fallback = scrollbar_span(w);
+    let (mut left, mut right) = (w, w);
+    let mut any = false;
+    for pair in frames.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if a.width() != w || b.width() != w || a.height() != h || b.height() != h {
+            continue;
+        }
+        if (0..h).all(|y| row_eq(a, y, b, y, &fallback)) {
+            continue;
+        }
+        any = true;
+        left = left.min((0..w).take_while(|&x| column_eq(a, b, x)).count() as u32);
+        right = right.min((0..w).take_while(|&i| column_eq(a, b, w - 1 - i)).count() as u32);
+    }
+    if !any {
+        return fallback;
+    }
+    // Keep ignoring the scrollbar even when the thumb moved, so that strip is not "fixed".
+    let right = right.max(w.saturating_sub(fallback.n as u32));
+    if left.saturating_add(right).saturating_add(32) > w {
+        return fallback;
+    }
+    CmpSpan {
+        x0: left,
+        n: (w - left - right) as usize,
+    }
+}
+
+fn row_bytes<'a>(r: &'a Raster, y: u32, span: &CmpSpan) -> Option<&'a [u8]> {
+    let stride = r.width() as usize * 4;
+    let start = y as usize * stride + span.x0 as usize * 4;
+    r.data()
+        .get(start..start.saturating_add(span.n.saturating_mul(4)))
+}
+
 /// Two rows match when at most 1% of the compared pixels differ (tolerates a caret or hover).
-fn row_eq(a: &Raster, ya: u32, b: &Raster, yb: u32) -> bool {
-    let stride = a.width() as usize * 4;
-    let n = cmp_width(a.width().min(b.width()));
-    let (ia, ib) = (ya as usize * stride, yb as usize * b.width() as usize * 4);
-    let (Some(x), Some(y)) = (a.data().get(ia..ia + n * 4), b.data().get(ib..ib + n * 4)) else {
+fn row_eq(a: &Raster, ya: u32, b: &Raster, yb: u32, span: &CmpSpan) -> bool {
+    if span.n == 0 {
+        return false;
+    }
+    let (Some(x), Some(y)) = (row_bytes(a, ya, span), row_bytes(b, yb, span)) else {
         return false;
     };
-    let allowed = n / 100;
+    let allowed = span.n / 100;
     let mut bad = 0;
     for (p, q) in x.chunks_exact(4).zip(y.chunks_exact(4)) {
         if p != q {
@@ -400,30 +474,30 @@ fn row_eq(a: &Raster, ya: u32, b: &Raster, yb: u32) -> bool {
     true
 }
 
-fn rows_vary(r: &Raster, y0: u32, n: u32) -> bool {
-    (y0 + 1..y0 + n).any(|y| !row_eq(r, y0, r, y))
+fn rows_vary(r: &Raster, y0: u32, n: u32, span: &CmpSpan) -> bool {
+    (y0 + 1..y0 + n).any(|y| !row_eq(r, y0, r, y, span))
 }
 
-fn frames_equal(a: &Raster, b: &Raster) -> bool {
-    a.height() == b.height() && (0..a.height()).all(|y| row_eq(a, y, b, y))
+fn frames_equal(a: &Raster, b: &Raster, span: &CmpSpan) -> bool {
+    a.height() == b.height() && (0..a.height()).all(|y| row_eq(a, y, b, y, span))
 }
 
 /// Rows at the top and bottom that never move between consecutive frames (title bar, sticky
 /// header, footer). Pairs of identical frames carry no information and are skipped.
-fn fixed_bands(frames: &[Raster]) -> (u32, u32) {
+fn fixed_bands(frames: &[Raster], span: &CmpSpan) -> (u32, u32) {
     let h = frames.first().map_or(0, Raster::height);
     let (mut hdr, mut ftr) = (h, h);
     let mut any = false;
     for pair in frames.windows(2) {
         let (a, b) = (&pair[0], &pair[1]);
-        if a.height() != h || b.height() != h || frames_equal(a, b) {
+        if a.height() != h || b.height() != h || frames_equal(a, b, span) {
             continue;
         }
         any = true;
-        hdr = hdr.min((0..h).take_while(|&y| row_eq(a, y, b, y)).count() as u32);
+        hdr = hdr.min((0..h).take_while(|&y| row_eq(a, y, b, y, span)).count() as u32);
         ftr = ftr.min(
             (0..h)
-                .take_while(|&i| row_eq(a, h - 1 - i, b, h - 1 - i))
+                .take_while(|&i| row_eq(a, h - 1 - i, b, h - 1 - i, span))
                 .count() as u32,
         );
     }
@@ -444,9 +518,10 @@ fn crop_rows(f: &Raster, y0: u32, rows: u32) -> Result<Raster, CaptureError> {
 /// result. Identical frames are skipped.
 pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
     let first = frames.first().ok_or(CaptureError::Empty)?;
-    let (hdr, ftr) = fixed_bands(frames);
+    let span = fixed_margins(frames);
+    let (hdr, ftr) = fixed_bands(frames, &span);
     if hdr == 0 && ftr == 0 {
-        return stitch_body(frames);
+        return stitch_body(frames, &span);
     }
     let w = first.width();
     let bodies: Result<Vec<Raster>, CaptureError> = frames
@@ -458,7 +533,7 @@ pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
             crop_rows(f, hdr, f.height() - hdr - ftr)
         })
         .collect();
-    let body = stitch_body(&bodies?)?;
+    let body = stitch_body(&bodies?, &span)?;
     let last = frames.last().unwrap_or(first);
     let mut out = Raster::new(w, hdr + body.height() + ftr, [0; 4])?;
     out.copy_from(first, 0, 0);
@@ -473,7 +548,7 @@ pub fn stitch_vertical(frames: &[Raster]) -> Result<Raster, CaptureError> {
     Ok(out)
 }
 
-fn stitch_body(frames: &[Raster]) -> Result<Raster, CaptureError> {
+fn stitch_body(frames: &[Raster], span: &CmpSpan) -> Result<Raster, CaptureError> {
     let first = frames.first().ok_or(CaptureError::Empty)?;
     let w = first.width();
     let mut acc = first.clone();
@@ -489,8 +564,8 @@ fn stitch_body(frames: &[Raster]) -> Result<Raster, CaptureError> {
             if acc.height() < overlap {
                 continue;
             }
-            let matches = (0..overlap).all(|i| row_eq(&acc, top + i, f, i));
-            if matches && (overlap < 2 || rows_vary(f, 0, overlap)) {
+            let matches = (0..overlap).all(|i| row_eq(&acc, top + i, f, i, span));
+            if matches && (overlap < 2 || rows_vary(f, 0, overlap, span)) {
                 shift = Some(s);
                 break;
             }
@@ -1027,6 +1102,27 @@ mod tests {
         assert_eq!(out.get(0, hdr as i32), Some([0, 0, 0, 255]));
         // Content row 45 of the scroll sits at hdr + 45.
         assert_eq!(out.get(0, (hdr + 45) as i32).map(|p| p[0]), Some(45));
+    }
+
+    /// A side menu that stays put while the page moves. Matching whole rows used to fail, so
+    /// each screenshot was pasted in full under the last one.
+    #[test]
+    fn stitch_ignores_a_fixed_side_menu() {
+        let (h, hdr, ftr) = (40, 6, 4);
+        let mut frames = Vec::new();
+        for offset in [0, 15, 30] {
+            let mut r = window(h, hdr, ftr, offset);
+            for y in 0..h {
+                for x in 0..36 {
+                    r.put(x, y as i32, [20, (y * 3) as u8, 40, 255]);
+                }
+            }
+            frames.push(r);
+        }
+        let out = stitch_vertical(&frames).unwrap();
+        assert_eq!(out.height(), hdr + (h - hdr - ftr) + 30 + ftr);
+        assert_eq!(out.get(0, 10).map(|p| p[0]), Some(20), "the menu stays");
+        assert_eq!(out.get(40, (hdr + 45) as i32).map(|p| p[0]), Some(45));
     }
 
     #[test]
