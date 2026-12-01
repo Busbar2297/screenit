@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.37
+
+- Scrolling capture of a window with a fixed side menu is one continuous page.
+
 ## 0.2.36
 
 - The installer says when screenIt is installed, and Finish opens the app.
