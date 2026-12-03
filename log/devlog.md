@@ -382,6 +382,10 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 - Hover: the wheel left the pointer mid-page, highlighting a different row each frame. ScreenSource::move_cursor + engine park_cursor move it beside the area (or onto its right edge) before the first grab and after each scroll.
 - Fixed edge columns are drawn from the first frame and extended with its last row. The sticky footer pastes only the footer rows; it used to paste the whole last frame, which put a header copy mid-image.
 
+## 2026-12-03 - Release 0.2.38
+
+- Version bump so the Chrome scrolling-capture stitch and the remote-desktop startup fix (Direct3D fallback, startup log) ship in the installer.
+
 ## 2026-12-03 - Direct3D fallback renderer
 
 - eframe gets `wgpu_no_default_features` plus `wgpu` with only `dx12` + `wgsl`. ui_egui::run tries glow, then wgpu on the same thread (eframe keeps the event loop in a thread-local, so a second run_native works); the session and setup closure sit in an Rc<RefCell<Option>> so a failure after the app was created is not retried.
