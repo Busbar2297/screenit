@@ -22,6 +22,8 @@ screenit-format = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 eframe = { workspace = true }
+wgpu = { workspace = true }
+log = { workspace = true }
 
 [lints]
 workspace = true

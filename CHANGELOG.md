@@ -5,6 +5,7 @@
 - Scrolling capture of web pages joins into one page when a floating "back to top" button or a row that highlights under the mouse is on screen. A fixed side menu now shows once instead of once per screenful, and a sticky header no longer reappears in the middle.
 - Scrolling capture in Chrome joins pages whose menu bar or side menu only becomes sticky after the first scroll, or that show a notification over the page. A fixed badge or toast is no longer repeated down the page.
 - When screenIt cannot start it says why in a dialog instead of closing silently. Startup failures and crashes are written to `%LOCALAPPDATA%\screenIt\logs\screenit.log`; `--log` or `SCREENIT_LOG=1` adds a step-by-step startup log.
+- screenIt starts on PCs without OpenGL 2, such as a remote desktop session or a machine with no graphics driver: it falls back to Direct3D 12, which Windows can run in software. `SCREENIT_RENDERER=wgpu` or `glow` picks one.
 
 ## 0.2.37
 

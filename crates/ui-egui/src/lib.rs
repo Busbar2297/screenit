@@ -23,7 +23,9 @@ use eframe::egui;
 use screenit_capture::{FrozenScreen, ScreenSource, Selection};
 use screenit_engine::{Session, control};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -1193,21 +1195,53 @@ pub fn run(
             .with_position([-32000.0, -32000.0])
             .with_active(false);
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
-    eframe::run_native(
-        "screenIt",
-        options,
-        Box::new(move |cc| {
-            theme::apply(&cc.egui_ctx);
-            let rx = setup(Waker(cc.egui_ctx.clone()));
-            let mut app = UiApp::new(session, rx);
-            app.start_hidden = start_hidden;
-            Ok(Box::new(app))
-        }),
-    )
+    let forced = std::env::var("SCREENIT_RENDERER").ok();
+    let renderers = renderer_order(forced.as_deref());
+    let pending = Rc::new(RefCell::new(Some((session, setup))));
+    let mut result = Ok(());
+    for renderer in renderers {
+        // A failure after the app was created is not a renderer problem; do not start twice.
+        if pending.borrow().is_none() {
+            break;
+        }
+        let options = eframe::NativeOptions {
+            viewport: viewport.clone(),
+            renderer,
+            ..Default::default()
+        };
+        let p = Rc::clone(&pending);
+        log::info!("starting the {renderer} renderer");
+        result = eframe::run_native(
+            "screenIt",
+            options,
+            Box::new(move |cc| {
+                let Some((session, setup)) = p.borrow_mut().take() else {
+                    return Err("the app was already started".into());
+                };
+                theme::apply(&cc.egui_ctx);
+                let rx = setup(Waker(cc.egui_ctx.clone()));
+                let mut app = UiApp::new(session, rx);
+                app.start_hidden = start_hidden;
+                Ok(Box::new(app))
+            }),
+        );
+        match &result {
+            Ok(()) => break,
+            Err(e) => log::warn!("the {renderer} renderer failed: {e}"),
+        }
+    }
+    result
+}
+
+/// OpenGL first; Direct3D 12 through wgpu when OpenGL 2 is missing (remote desktop or no GPU
+/// driver), where Windows falls back to its software rasterizer.
+fn renderer_order(forced: Option<&str>) -> Vec<eframe::Renderer> {
+    use eframe::Renderer::{Glow, Wgpu};
+    match forced.map(str::trim) {
+        Some(r) if r.eq_ignore_ascii_case("wgpu") => vec![Wgpu],
+        Some(r) if r.eq_ignore_ascii_case("glow") => vec![Glow],
+        _ => vec![Glow, Wgpu],
+    }
 }
 
 /// A horizontal row that reads right to left in right-to-left languages.
@@ -1272,6 +1306,15 @@ mod view_tests {
         assert!(view_can_grow(View::Editor) && view_can_grow(View::Library));
         assert!(!view_can_grow(View::Compact));
         assert!(!view_can_grow(View::Settings) && !view_can_grow(View::About));
+    }
+
+    #[test]
+    fn opengl_is_tried_first_and_direct3d_is_the_fallback() {
+        use eframe::Renderer::{Glow, Wgpu};
+        assert_eq!(renderer_order(None), vec![Glow, Wgpu]);
+        assert_eq!(renderer_order(Some("bogus")), vec![Glow, Wgpu]);
+        assert_eq!(renderer_order(Some(" WGPU ")), vec![Wgpu]);
+        assert_eq!(renderer_order(Some("glow")), vec![Glow]);
     }
 }
 

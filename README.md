@@ -132,6 +132,8 @@ Use **Quit** in the tray menu to exit. Launching it again just brings the runnin
 If screenIt does not start, it shows the reason and writes it to
 `%LOCALAPPDATA%\screenIt\logs\screenit.log`, along with any crash. For a step-by-step startup log,
 run `screenit.exe --log` (or `--log=debug`), or set the environment variable `SCREENIT_LOG=1`.
+Without OpenGL 2 (remote desktop, no graphics driver) screenIt draws with Direct3D 12 instead;
+`SCREENIT_RENDERER=wgpu` or `glow` forces one.
 
 ## Build from source
 
