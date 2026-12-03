@@ -382,6 +382,11 @@ Smart Redact (OCR + email/phone/card(Luhn)/ssn/ip/url scanners + custom terms, s
 - Hover: the wheel left the pointer mid-page, highlighting a different row each frame. ScreenSource::move_cursor + engine park_cursor move it beside the area (or onto its right edge) before the first grab and after each scroll.
 - Fixed edge columns are drawn from the first frame and extended with its last row. The sticky footer pastes only the footer rows; it used to paste the whole last frame, which put a header copy mid-image.
 
+## 2026-12-03 - Startup failure log
+
+- Remote PC (RDP, no GPU driver: Remote Display Adapter + Basic Display Adapter) "crashed" on start with no WER entry: eframe glow failed with "egui_glow requires opengl 2.0+" and the message went to eprintln in a windows-subsystem exe.
+- apps/screenit/src/diag.rs: `<data>\logs\screenit.log` (rotated at 1 MB) always gets panics (with backtrace) and startup errors; `--log`/`--log=debug`/`SCREENIT_LOG` installs a `log` logger so eframe/winit messages and startup steps are recorded. platform::window::error_box shows the failure.
+
 ## 2026-12-01 - Scrolling capture in Chrome (menus that become sticky)
 
 - Chrome repro (page2.html): the banner scrolls away, then the menu bar and side menu stick; a wide toast and a fixed badge float on top. 7 frames stitched to 9724 px; now 3465.

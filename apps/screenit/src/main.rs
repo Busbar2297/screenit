@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 //! screenIt desktop app: egui UI + global hotkeys + tray icon + control channel.
 
+mod diag;
+
 use screenit_engine::Session;
 use screenit_ui_egui::{UiEvent, Waker};
 use std::sync::mpsc;
@@ -39,16 +41,21 @@ fn main() {
     // Helper mode: a temporary copy of this exe that installs a downloaded update after the
     // real app has exited, then starts the new version.
     let args: Vec<String> = std::env::args().collect();
+    let dir = data_dir();
+    diag::init(&dir, &args);
     if let Some((msi, pid)) = screenit_platform::update::apply_request(&args) {
+        log::info!("installing update {}", msi.display());
         std::process::exit(screenit_platform::update::apply_update(&msi, pid));
     }
     screenit_platform::window::set_app_user_model_id();
     use screenit_platform::instance::{Instance, acquire};
     let activation = match acquire() {
         Instance::First(a) => a,
-        Instance::Existing => return, // the running instance brings its window forward
+        Instance::Existing => {
+            log::info!("screenIt is already running; asked it to come forward");
+            return;
+        }
     };
-    let dir = data_dir();
     let services = screenit_platform::services();
     let mut session = Session::new(services);
     if let Ok(lib) = screenit_library::Library::open(&dir.join("library")) {
@@ -73,12 +80,17 @@ fn main() {
     locale_dirs.push(dir.join("locales"));
     screenit_i18n::set_dirs(locale_dirs);
     if let Err(e) = screenit_i18n::set_locale(&session.settings.general.language) {
-        eprintln!("translations: {e}");
+        diag::write("WARN", &format!("translations: {e}"));
     }
     let start_hidden = std::env::args().any(|a| a == screenit_platform::autostart::MINIMIZED_ARG);
     let presets = session.presets.clone();
+    log::info!(
+        "data in {}, starting the window (hidden: {start_hidden})",
+        dir.display()
+    );
 
     let result = screenit_ui_egui::run(session, start_hidden, move |waker: Waker| {
+        log::info!("window created");
         let (tx, rx) = mpsc::channel::<UiEvent>();
         let (t, w) = (tx.clone(), waker.clone());
         activation.on_activate(move || {
@@ -113,6 +125,7 @@ fn main() {
                 w.wake();
             });
             if !hooked {
+                diag::write("WARN", "Print Screen keyboard hook failed");
                 let _ = tx.send(UiEvent::Notice(
                     "Print Screen could not be hooked; use the Capture button or tray menu".into(),
                 ));
@@ -123,6 +136,7 @@ fn main() {
         let failed = screenit_platform::hotkeys::spawn(keys, hk_tx, move || w.wake());
         if !failed.is_empty() {
             let taken: Vec<&String> = failed.iter().filter_map(|i| names.get(*i)).collect();
+            diag::write("WARN", &format!("hotkeys in use elsewhere: {taken:?}"));
             let _ = tx.send(UiEvent::Notice(format!(
                 "Hotkeys in use by another application: {taken:?}"
             )));
@@ -151,7 +165,7 @@ fn main() {
                 })
         });
         if let Err(e) = &server {
-            eprintln!("control channel disabled: {e}");
+            diag::write("WARN", &format!("control channel disabled: {e}"));
         }
 
         // Update timer: first look 30 s after start, then hourly. The engine decides whether a
@@ -204,7 +218,15 @@ fn main() {
         rx
     });
     if let Err(e) = result {
-        eprintln!("screenIt failed to start: {e}");
+        diag::write("ERROR", &format!("screenIt failed to start: {e}"));
+        let details = diag::path().map_or(String::new(), |p| {
+            format!("\n\nDetails are in {}", p.display())
+        });
+        screenit_platform::window::error_box(
+            "screenIt",
+            &format!("screenIt could not start.\n\n{e}{details}"),
+        );
         std::process::exit(1);
     }
+    log::info!("exited normally");
 }

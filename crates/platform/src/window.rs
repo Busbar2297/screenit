@@ -369,6 +369,22 @@ pub fn set_app_user_model_id() {
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
 }
 
+/// A blocking error dialog, for failures before any screenIt window can exist.
+pub fn error_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let (title, text) = (wide(title), wide(text));
+    // SAFETY: both strings are NUL-terminated and outlive the call; a null owner is allowed.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
 /// The parked window is the one the user is trying to use.
 ///
 /// `saw_background` is true after the parked window has been out of the foreground once.

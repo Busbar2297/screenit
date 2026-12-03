@@ -129,6 +129,10 @@ Requirements: Windows 10 (1903 or later) or Windows 11, 64-bit.
 Closing the window keeps screenIt running in the system tray, so Print Screen keeps working.
 Use **Quit** in the tray menu to exit. Launching it again just brings the running window forward.
 
+If screenIt does not start, it shows the reason and writes it to
+`%LOCALAPPDATA%\screenIt\logs\screenit.log`, along with any crash. For a step-by-step startup log,
+run `screenit.exe --log` (or `--log=debug`), or set the environment variable `SCREENIT_LOG=1`.
+
 ## Build from source
 
 You need the Rust stable MSVC toolchain and the Visual Studio Build Tools with the Windows SDK.
